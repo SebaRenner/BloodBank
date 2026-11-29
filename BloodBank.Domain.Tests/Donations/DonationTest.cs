@@ -11,41 +11,92 @@ public class DonationTest
     {
         // Arrange
         var donorId = Guid.NewGuid();
-        var collectedAt = new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
-        var volume = new Volume(450);
 
         // Act
-        var donation = Donation.Register(donorId, collectedAt, volume);
+        var donation = Donation.Register(donorId);
 
         // Assert
+        Assert.NotEqual(Guid.Empty, donation.Id);
         Assert.Equal(donorId, donation.DonorId);
-        Assert.Equal(collectedAt, donation.CollectedAt);
-        Assert.Equal(volume, donation.Volume);
         Assert.Equal(DonationStatus.Registered, donation.Status);
         Assert.Single(donation.Events);
         Assert.IsType<DonationRegistered>(donation.Events.First());
     }
 
     [Fact]
+    public void Test_Donation_Collect()
+    {
+        // Arrange
+        var donorId = Guid.NewGuid();
+        var collectedAt = new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
+        var volume = new Volume(450);
+        var donation = Donation.Register(donorId);
+
+        // Act
+        donation.Collect(collectedAt, volume);
+
+        // Assert
+        Assert.Equal(collectedAt, donation.CollectedAt);
+        Assert.Equal(volume, donation.Volume);
+        Assert.Equal(DonationStatus.Collected, donation.Status);
+        Assert.Equal(2, donation.Events.Count);
+        Assert.IsType<DonationCollected>(donation.Events.Last());
+    }
+
+    [Fact]
+    public void Test_Donation_Collect_AlreadyCollected()
+    {
+        // Arrange
+        var donorId = Guid.NewGuid();
+        var collectedAt = new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
+        var volume = new Volume(450);
+        var donation = Donation.Register(donorId);
+
+        donation.Collect(collectedAt, volume);
+
+        // Act
+        var act = () => donation.Collect(collectedAt, volume);
+
+        // Assert
+        Assert.Throws<InvalidOperationException>(act);
+        Assert.Equal(2, donation.Events.Count);
+    }
+
+    [Fact]
     public void Test_Donation_SendForTesting()
     {
         // Arrange
-        var donation = CreateDonation();
+        var donation = CreateCollectedDonation();
 
         // Act
         donation.SendForTesting();
 
         // Assert
         Assert.Equal(DonationStatus.SentForTesting, donation.Status);
-        Assert.Equal(2, donation.Events.Count);
+        Assert.Equal(3, donation.Events.Count);
         Assert.IsType<DonationSentForTesting>(donation.Events.Last());
+    }
+
+    [Fact]
+    public void Test_Donation_SendForTesting_NotCollected()
+    {
+        // Arrange
+        var donorId = Guid.NewGuid();
+        var donation = Donation.Register(donorId);
+
+        // Act
+        var act = () => donation.SendForTesting();
+
+        // Assert
+        Assert.Throws<InvalidOperationException>(act);
+        Assert.Single(donation.Events);
     }
 
     [Fact]
     public void Test_Donation_SendForTesting_AlreadySent()
     {
         // Arrange
-        var donation = CreateDonation();
+        var donation = CreateCollectedDonation();
         donation.SendForTesting();
 
         // Act
@@ -53,108 +104,88 @@ public class DonationTest
 
         // Assert
         Assert.Throws<InvalidOperationException>(act);
-        Assert.Equal(2, donation.Events.Count);
+        Assert.Equal(3, donation.Events.Count);
     }
 
     [Fact]
-    public void Test_Donation_TestPassed()
+    public void Test_Donation_Clear()
     {
         // Arrange
         var bloodGroup = BloodGroup.OPositive;
-        var donation = CreateDonation();
+        var donation = CreateCollectedDonation();
         donation.SendForTesting();
 
         // Act
-        donation.TestPassed(bloodGroup);
+        donation.Clear(bloodGroup);
 
         // Assert
-        Assert.Equal(DonationStatus.TestPassed, donation.Status);
-        Assert.Equal(3, donation.Events.Count);
-        Assert.IsType<DonationTestPassed>(donation.Events.Last());
-        Assert.Equal(bloodGroup, donation.BloodGroup);
+        Assert.Equal(DonationStatus.Cleared, donation.Status);
+        Assert.Equal(4, donation.Events.Count);
+        var cleared = Assert.IsType<DonationCleared>(donation.Events.Last());
+        Assert.Equal(bloodGroup, cleared.BloodGroup);
     }
 
     [Fact]
-    public void Test_Donation_TestPassed_NotSentForTesting()
+    public void Test_Donation_Clear_NotSentForTesting()
     {
         // Arrange
         var bloodGroup = BloodGroup.OPositive;
-        var donation = CreateDonation();
+        var donation = CreateCollectedDonation();
 
         // Act
-        var act = () => donation.TestPassed(bloodGroup);
+        var act = () => donation.Clear(bloodGroup);
 
         // Assert
         Assert.Throws<InvalidOperationException>(act);
-        Assert.Single(donation.Events);
+        Assert.Equal(2, donation.Events.Count);
     }
 
     [Fact]
-    public void Test_Donation_TestFailed()
+    public void Test_Donation_Block()
     {
         // Arrange
-        var donation = CreateDonation();
+        var donation = CreateCollectedDonation();
+        var reason = "HIV reactive";
         donation.SendForTesting();
 
         // Act
-        donation.TestFailed("HIV reactive");
+        donation.Block(reason);
 
         // Assert
-        Assert.Equal(DonationStatus.TestFailed, donation.Status);
-        Assert.Equal(3, donation.Events.Count);
-        var failed = Assert.IsType<DonationTestFailed>(donation.Events.Last());
-        Assert.Equal("HIV reactive", failed.Reason);
+        Assert.Equal(DonationStatus.Blocked, donation.Status);
+        Assert.Equal(4, donation.Events.Count);
+        Assert.IsType<DonationBlocked>(donation.Events.Last());
+        Assert.Equal(reason, donation.BlockedReason);
     }
 
     [Fact]
-    public void Test_Donation_TestFailed_NotSentForTesting()
+    public void Test_Donation_Block_AlreadyBlocked()
     {
         // Arrange
-        var donation = CreateDonation();
+        var donation = CreateCollectedDonation();
+        var reason = "HIV reactive";
+        donation.SendForTesting();
+        donation.Block(reason);
 
         // Act
-        var act = () => donation.TestFailed("HIV reactive");
+        donation.Block("Another reason");
 
         // Assert
-        Assert.Throws<InvalidOperationException>(act);
-        Assert.Single(donation.Events);
+        Assert.Equal(DonationStatus.Blocked, donation.Status);
+        Assert.Equal(4, donation.Events.Count);
+        Assert.IsType<DonationBlocked>(donation.Events.Last());
+        Assert.Equal(reason, donation.BlockedReason);
     }
 
-    [Fact]
-    public void Test_Donation_Discard()
-    {
-        // Arrange
-        var donation = CreateDonation();
-
-        // Act
-        donation.Discard();
-        
-        // Assert
-        Assert.Equal(DonationStatus.Discarded, donation.Status);
-        Assert.Equal(2, donation.Events.Count);
-        Assert.IsType<DonationDiscarded>(donation.Events.Last());
-    }
-
-    [Fact]
-    public void Test_Donation_Discard_AlreadyDiscarded()
-    {
-        // Arrange
-        var donation = CreateDonation();
-        donation.Discard();
-
-        // Act
-        var act = () => donation.Discard();
-
-        // Assert
-        Assert.Throws<InvalidOperationException>(act);
-        Assert.Equal(2, donation.Events.Count);
-    }
-
-    private static Donation CreateDonation()
+    private static Donation CreateCollectedDonation()
     {
         var donorId = Guid.NewGuid();
         var collectedAt = new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
         var volume = new Volume(450);
-        return Donation.Register(donorId, collectedAt, volume);
+        var donation = Donation.Register(donorId);
+
+        donation.Collect(collectedAt, volume);
+
+        return donation;
     }
 }
