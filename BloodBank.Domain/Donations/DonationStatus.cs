@@ -3,9 +3,8 @@
 public enum DonationStatus
 {
     Registered,
+    Collected,
     SentForTesting,
-    TestPassed,
-    TestFailed,
-    Split,
-    Discarded,
+    Cleared,
+    Blocked,
 }

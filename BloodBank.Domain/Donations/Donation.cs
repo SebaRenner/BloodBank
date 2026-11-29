@@ -7,55 +7,55 @@ public class Donation : AggregateRoot
 {
     public Guid DonorId { get; private set; }
 
-    public DateTimeOffset CollectedAt { get; private set; }
-
     public DonationStatus Status { get; private set; }
 
-    public Volume Volume { get; private set; } = null!;
+    public DateTimeOffset? CollectedAt { get; private set; }
 
-    public BloodGroup? BloodGroup { get; private set; }
+    public Volume? Volume { get; private set; }
+
+    public string? BlockedReason { get; private set; }
 
     private Donation() { }
 
-    public static Donation Register(Guid donorId, DateTimeOffset collectedAt, Volume volume)
+    public static Donation Register(Guid donorId)
     {
         var donation = new Donation();
 
-        donation.AddEvent(new DonationRegistered(Guid.NewGuid(), donorId, collectedAt, volume));
+        donation.AddEvent(new DonationRegistered(Guid.NewGuid(), donorId));
 
         return donation;
     }
 
-    public void SendForTesting()
+    public void Collect(DateTimeOffset collectedAt, Volume volume)
     {
         if (Status != DonationStatus.Registered)
-            throw new InvalidOperationException($"Donation: {Id} must be registered to be sent for testing, but is {Status}.");
+            throw new InvalidOperationException($"Donation: {Id} must be registered to be collected, but is {Status}.");
+
+        AddEvent(new DonationCollected(Id, collectedAt, volume));
+    }
+
+    public void SendForTesting()
+    {
+        if (Status != DonationStatus.Collected)
+            throw new InvalidOperationException($"Donation: {Id} must be collected to be sent for testing, but is {Status}.");
 
         AddEvent(new DonationSentForTesting(Id));
     }
 
-    public void TestPassed(BloodGroup bloodGroup)
+    public void Clear(BloodGroup bloodGroup)
     {
         if (Status != DonationStatus.SentForTesting)
             throw new InvalidOperationException($"Donation: {Id} must be marked as sent for testing, but is {Status}.");
 
-        AddEvent(new DonationTestPassed(Id, bloodGroup));
+        AddEvent(new DonationCleared(Id, bloodGroup));
     }
 
-    public void TestFailed(string reason)
+    public void Block(string reason)
     {
-        if (Status != DonationStatus.SentForTesting)
-            throw new InvalidOperationException($"Donation: {Id} must be marked as sent for testing, but is {Status}.");
+        if (Status == DonationStatus.Blocked)
+            return;
 
-        AddEvent(new DonationTestFailed(Id, reason));
-    }
-
-    public void Discard()
-    {
-        if (Status == DonationStatus.Discarded || Status == DonationStatus.Split)
-            throw new InvalidOperationException($"Donation: {Id} cannot be discarded if already discarded or split.");
-
-        AddEvent(new DonationDiscarded(Id));
+        AddEvent(new DonationBlocked(Id, reason));
     }
 
     protected override void Apply(DomainEvent domainEvent)
@@ -63,10 +63,10 @@ public class Donation : AggregateRoot
         switch (domainEvent)
         {
             case DonationRegistered e: On(e); break;
+            case DonationCollected e: On(e); break;
             case DonationSentForTesting e: On(e); break;
-            case DonationTestPassed e: On(e); break;
-            case DonationTestFailed e: On(e); break;
-            case DonationDiscarded e: On(e); break;
+            case DonationCleared e: On(e); break;
+            case DonationBlocked e: On(e); break;
             default: throw new InvalidOperationException($"Unhandled event {domainEvent.GetType().Name}");
         }
     }
@@ -75,9 +75,14 @@ public class Donation : AggregateRoot
     {
         Id = e.DonationId;
         DonorId = e.DonorId;
-        CollectedAt = e.CollectedAt;
-        Volume = e.Volume;
         Status = DonationStatus.Registered;
+    }
+
+    private void On(DonationCollected e)
+    {
+        Volume = e.Volume;
+        CollectedAt = e.CollectedAt;
+        Status = DonationStatus.Collected;
     }
 
     private void On(DonationSentForTesting _)
@@ -85,19 +90,14 @@ public class Donation : AggregateRoot
         Status = DonationStatus.SentForTesting;
     }
 
-    private void On(DonationTestPassed e)
+    private void On(DonationCleared _)
     {
-        Status = DonationStatus.TestPassed;
-        BloodGroup = e.BloodGroup;
+        Status = DonationStatus.Cleared;
     }
 
-    private void On(DonationTestFailed _)
+    private void On(DonationBlocked e)
     {
-        Status = DonationStatus.TestFailed;
-    }
-
-    private void On(DonationDiscarded _)
-    {
-        Status = DonationStatus.Discarded;
+        Status = DonationStatus.Blocked;
+        BlockedReason = e.Reason;
     }
 }
