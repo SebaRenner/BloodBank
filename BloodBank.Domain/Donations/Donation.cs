@@ -13,6 +13,8 @@ public class Donation : AggregateRoot
 
     public Volume? Volume { get; private set; }
 
+    public DateTimeOffset? SplitAt { get; private set; }
+
     public string? BlockedReason { get; private set; }
 
     private Donation() { }
@@ -42,6 +44,20 @@ public class Donation : AggregateRoot
         AddEvent(new DonationSentForTesting(Id));
     }
 
+    public void MarkAsSplit(DateTimeOffset splitAt)
+    {
+        if (Status == DonationStatus.Registered)
+            throw new InvalidOperationException($"Donation: {Id} must be collected to be split, but is {Status}.");
+
+        if (Status == DonationStatus.Blocked)
+            throw new InvalidOperationException($"Donation: {Id} is blocked and cannot be split.");
+
+        if (SplitAt is not null)
+            throw new InvalidOperationException($"Donation: {Id} was already split.");
+
+        AddEvent(new DonationSplit(Id, splitAt));
+    }
+
     public void Clear(BloodGroup bloodGroup)
     {
         if (Status != DonationStatus.SentForTesting)
@@ -49,6 +65,7 @@ public class Donation : AggregateRoot
 
         AddEvent(new DonationCleared(Id, bloodGroup));
     }
+
 
     public void Block(string reason)
     {
@@ -65,6 +82,7 @@ public class Donation : AggregateRoot
             case DonationRegistered e: On(e); break;
             case DonationCollected e: On(e); break;
             case DonationSentForTesting e: On(e); break;
+            case DonationSplit e: On(e); break;
             case DonationCleared e: On(e); break;
             case DonationBlocked e: On(e); break;
             default: throw new InvalidOperationException($"Unhandled event {domainEvent.GetType().Name}");
@@ -88,6 +106,11 @@ public class Donation : AggregateRoot
     private void On(DonationSentForTesting _)
     {
         Status = DonationStatus.SentForTesting;
+    }
+
+    private void On(DonationSplit e)
+    {
+        SplitAt = e.SplitAt;
     }
 
     private void On(DonationCleared _)
